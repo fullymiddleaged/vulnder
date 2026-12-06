@@ -21,7 +21,9 @@ import { openCache, putInBackground } from './cache';
  * Responses are cached in the Cache API, keyed on the canonical stack, the
  * window and the data version, so they invalidate whenever ingest writes.
  * Cache misses do the real work (D1 queries and OSV lookups), so they are
- * rate-limited per IP; hits are not. Nothing here logs the stack.
+ * rate-limited per IP; hits are not, so each isolate reads the data version
+ * and writes the checks count at most every 30 seconds, however many hits it
+ * serves. Nothing here logs the stack.
  */
 
 export const DEFAULT_DAYS = 30;
@@ -128,7 +130,26 @@ async function cached(
   return lockUntil ? withLock(res, lockUntil, now) : res;
 }
 
-/** The response from the edge cache, or built and cached. */
+/**
+ * How long an isolate keeps the data version it read. Ingest bumps it at most
+ * hourly, so new data shows up to this much late; in return a cache hit, which
+ * skips the rate limits, reads nothing from D1.
+ */
+export const DATA_VERSION_TTL_MS = 30_000;
+let dataVersionMemo: { value: number; at: number } | null = null;
+
+async function currentDataVersion(store: D1BindingStore): Promise<number> {
+  const now = Date.now();
+  if (dataVersionMemo && now - dataVersionMemo.at < DATA_VERSION_TTL_MS) return dataVersionMemo.value;
+  const value = Number((await getMeta<number>(store, DATA_VERSION_KEY)) ?? 0);
+  dataVersionMemo = { value, at: now };
+  return value;
+}
+
+/**
+ * The response from the edge cache, or built and cached. The data version in
+ * the key comes from this isolate's memo, so a hit costs no D1 reads.
+ */
 async function load(
   c: Context<AppEnv>,
   route: string,
@@ -137,7 +158,7 @@ async function load(
   limitKey: string,
   build: (dataVersion: number) => Promise<Response>,
 ): Promise<Response> {
-  const dataVersion = Number((await getMeta<number>(store, DATA_VERSION_KEY)) ?? 0);
+  const dataVersion = await currentDataVersion(store);
   const key = new Request(
     `${baseUrl(c.env)}/__cache/${route}?s=${encodeURIComponent(req.canonical)}&days=${req.days}&v=${dataVersion}`,
   );
@@ -187,17 +208,35 @@ async function runMatch(c: Context<AppEnv>, req: StackRequest, now: Date, dataVe
   });
 }
 
-export const COUNT_CHECK_SQL = `INSERT INTO meta (key, value, updated_at) VALUES ('${CHECKS_SERVED_KEY}', '1', ?)
-  ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1, updated_at = excluded.updated_at`;
+/**
+ * Adds ?1 checks to the count, kept as text like the other meta values. D1
+ * binds a JS number as a real, so it's cast to an integer first: 1, not 1.0.
+ */
+export const COUNT_CHECK_SQL = `INSERT INTO meta (key, value, updated_at) VALUES ('${CHECKS_SERVED_KEY}', CAST(CAST(?1 AS INTEGER) AS TEXT), ?2)
+  ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + CAST(?1 AS INTEGER) AS TEXT), updated_at = excluded.updated_at`;
+
+/** How often an isolate writes the checks it has counted. */
+export const COUNT_FLUSH_MS = 30_000;
+let pendingChecks = 0;
+let lastCountFlush = 0;
 
 /**
- * Adds one to the stack checks served (shown in the footer via /api/health),
- * cache hits included. One row write, after the reply; a failure is ignored.
- * Atom and badge requests aren't counted: feed readers and READMEs poll them.
+ * Counts one stack check served (shown in the footer via /api/health), cache
+ * hits included. Each isolate adds its checks up and writes them in one row
+ * write at most every COUNT_FLUSH_MS, the first straight away, after the
+ * reply; a failed write is ignored. Checks still waiting when an isolate is
+ * evicted are lost, which is fine for a footer count. Atom and badge requests
+ * aren't counted: feed readers and READMEs poll them.
  */
 async function countCheck(c: Context<AppEnv>): Promise<void> {
+  pendingChecks += 1;
+  const now = Date.now();
+  if (now - lastCountFlush < COUNT_FLUSH_MS) return;
+  const n = pendingChecks;
+  pendingChecks = 0;
+  lastCountFlush = now;
   const write = c.env.DB.prepare(COUNT_CHECK_SQL)
-    .bind(new Date().toISOString())
+    .bind(n, new Date(now).toISOString())
     .run()
     .then(
       () => undefined,
@@ -208,6 +247,13 @@ async function countCheck(c: Context<AppEnv>): Promise<void> {
   } catch {
     await write; // no execution context (tests)
   }
+}
+
+/** Forgets the memoised data version and the pending checks (tests). */
+export function resetFeedMemo(): void {
+  dataVersionMemo = null;
+  pendingChecks = 0;
+  lastCountFlush = 0;
 }
 
 export const COMPONENT_CACHE = 'vulnder-components';
