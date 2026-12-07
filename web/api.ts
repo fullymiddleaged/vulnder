@@ -212,9 +212,19 @@ export class ApiError extends Error {
   }
 }
 
-async function json<T>(res: Response): Promise<T> {
-  const body = (await res.json().catch(() => ({}))) as { error?: string; fallback?: string; reason?: string };
-  if (!res.ok) throw new ApiError(body.error ?? `request failed (${res.status})`, res.status, body.fallback, body.reason);
+/**
+ * Adds an error's codes to its message, e.g. why a verification check was
+ * refused, so someone without developer tools can still say what went wrong.
+ */
+export function withCodes(message: string, codes: unknown): string {
+  if (!Array.isArray(codes)) return message;
+  const shown = codes.filter((c): c is string => typeof c === 'string' && /^[\w-]{1,40}$/.test(c)).slice(0, 3);
+  return shown.length > 0 ? `${message} (${shown.join(', ')})` : message;
+}
+
+export async function json<T>(res: Response): Promise<T> {
+  const body = (await res.json().catch(() => ({}))) as { error?: string; fallback?: string; reason?: string; codes?: unknown };
+  if (!res.ok) throw new ApiError(withCodes(body.error ?? `request failed (${res.status})`, body.codes), res.status, body.fallback, body.reason);
   return body as T;
 }
 
