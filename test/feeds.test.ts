@@ -8,7 +8,7 @@ import type { ComponentCache, ComponentData } from '../src/match/components';
 import { changesFor, matchStack, pickLinks, RECENT_EVENTS_SQL } from '../src/match/match';
 import { OSV_QUERYBATCH_URL, type OsvClient } from '../src/match/osv';
 import { describeHours } from '../src/lib/time';
-import { badgeSvg, EDGE_CACHE_SECONDS, HEAVY_STACK_VULNS } from '../src/routes/feeds';
+import { badgeSvg, COUNT_FLUSH_MS, DATA_VERSION_TTL_MS, EDGE_CACHE_SECONDS, HEAVY_STACK_VULNS, resetFeedMemo } from '../src/routes/feeds';
 import { parseStack } from '../src/stack/format';
 import { resetDb, store } from './helpers/db';
 
@@ -288,19 +288,35 @@ describe('GET /api/feed', () => {
     }
   });
 
-  it('counts each served check, cache hits included, but not errors, Atom or badge requests', async () => {
+  it('counts each served check, cache hits included, but not errors, Atom or badge requests, in batches', async () => {
     stubOsvFetch();
     const served = async () =>
       ((await env.DB.prepare("SELECT value FROM meta WHERE key = 'checks_served'").first<{ value: string }>())?.value ?? null);
     const url = `/api/feed?s=${encodeURIComponent('npm:next@14.2.3')}`;
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
     expect(await served()).toBeNull();
+    // The isolate's first check is written straight away.
     expect((await app.request(url, {}, env)).status).toBe(200);
+    expect(await served()).toBe('1');
+    // Within the window, checks wait in the isolate, cache hits included.
+    clock.mockReturnValue(start + COUNT_FLUSH_MS - 1);
     expect((await app.request(url, {}, env)).status).toBe(200); // edge cache hit
-    expect(await served()).toBe('2');
+    expect((await app.request(url, {}, env)).status).toBe(200);
     expect((await app.request('/api/feed?s=bogus:x', {}, env)).status).toBe(400);
     await app.request(`/feed.xml?s=${encodeURIComponent('npm:next@14.2.3')}`, {}, env);
     await app.request(`/badge.svg?s=${encodeURIComponent('npm:next@14.2.3')}`, {}, env);
-    expect(await served()).toBe('2');
+    expect(await served()).toBe('1');
+    // Once it has passed, the next check writes all of them in one go.
+    clock.mockReturnValue(start + COUNT_FLUSH_MS);
+    expect((await app.request(url, {}, env)).status).toBe(200);
+    expect(await served()).toBe('4');
+    // Errors, Atom and badge requests weren't counted, then or now.
+    clock.mockReturnValue(start + 3 * COUNT_FLUSH_MS);
+    expect((await app.request('/api/feed?s=bogus:x', {}, env)).status).toBe(400);
+    await app.request(`/feed.xml?s=${encodeURIComponent('npm:next@14.2.3')}`, {}, env);
+    await app.request(`/badge.svg?s=${encodeURIComponent('npm:next@14.2.3')}`, {}, env);
+    expect(await served()).toBe('4');
   });
 
   it('caches by canonical stack and invalidates when the data version changes', async () => {
@@ -313,10 +329,41 @@ describe('GET /api/feed', () => {
     const calls = fetchSpy.mock.calls.length;
 
     await store().batch([bumpDataVersionStatement(new Date())]);
+    resetFeedMemo(); // as if the memo's 30 seconds had passed
     const third = (await (await app.request(url, {}, env)).json()) as { dataVersion: number };
     expect(third.dataVersion).toBe(first.dataVersion + 1);
     // OSV results are cached separately, so a data change does not refetch them.
     expect(fetchSpy.mock.calls.length).toBe(calls);
+  });
+
+  it('serves a cache hit without touching D1', async () => {
+    stubOsvFetch();
+    const url = `/api/feed?s=${encodeURIComponent('npm:next@14.2.3')}`;
+    // The first request reads the data version, builds the feed and writes the first check.
+    const first = await (await app.request(url, {}, env)).json();
+    // A database that would fail every query proves the hits never reached it.
+    let prepared = 0;
+    const counting = { ...env, DB: { prepare: () => { prepared++; throw new Error('D1 reached'); } } as unknown as D1Database };
+    for (let i = 0; i < 3; i++) {
+      const hit = await app.request(url, {}, counting);
+      expect(hit.status).toBe(200);
+      expect(await hit.json()).toEqual(first);
+    }
+    expect(prepared).toBe(0);
+  });
+
+  it('sees a new data version once the memo has expired', async () => {
+    stubOsvFetch();
+    const url = `/api/feed?s=${encodeURIComponent('npm:next@14.2.3')}`;
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+    const first = (await (await app.request(url, {}, env)).json()) as { dataVersion: number };
+    await store().batch([bumpDataVersionStatement(new Date())]);
+    // Within the memo's lifetime the old version, and its cached feed, still serve.
+    clock.mockReturnValue(start + DATA_VERSION_TTL_MS - 1);
+    expect(((await (await app.request(url, {}, env)).json()) as { dataVersion: number }).dataVersion).toBe(first.dataVersion);
+    clock.mockReturnValue(start + DATA_VERSION_TTL_MS);
+    expect(((await (await app.request(url, {}, env)).json()) as { dataVersion: number }).dataVersion).toBe(first.dataVersion + 1);
   });
 });
 

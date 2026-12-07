@@ -2,8 +2,11 @@ import { env } from 'cloudflare:workers';
 import { Budget } from '../../src/ingest/budget';
 import { D1BindingStore } from '../../src/ingest/d1-store';
 import type { SourceContext } from '../../src/ingest/types';
+import { resetFeedMemo } from '../../src/routes/feeds';
 
+/** Empties the tables, and the feeds' memoised data version and pending checks count with them. */
 export async function resetDb(): Promise<void> {
+  resetFeedMemo();
   await env.DB.batch(
     ['vulns', 'aliases', 'affected', 'events', 'catalog', 'meta', 'usage_counters', 'families', 'feed_passes', 'eol_releases', 'eol_cve', 'cve_index', 'exploits'].map((t) =>
       env.DB.prepare(`DELETE FROM ${t}`),
