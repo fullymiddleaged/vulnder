@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { EXTRACT_DEADLINE_MS, EXTRACT_HEDGE_MS, JEV_TIMEOUT_MS } from '../src/resolve/limits';
+import { EXTRACT_DEADLINE_MS, EXTRACT_HEDGE_MS, JEV_ATTEMPTS, JEV_TIMEOUT_MS } from '../src/resolve/limits';
 import { ApiError, oneAtATime, READ_DEADLINE_MS, READ_SLOW_MS, readHint, request, RESOLVE_TIMEOUT_MS } from '../web/api';
 
 describe('reading a description', () => {
   it("waits longer than the server's own model deadlines, so the manual fallback answers first", () => {
-    expect(READ_DEADLINE_MS).toBe(JEV_TIMEOUT_MS + EXTRACT_DEADLINE_MS + JEV_TIMEOUT_MS);
+    // Each Jev step (screen, then judge) may be tried twice.
+    expect(READ_DEADLINE_MS).toBe(JEV_TIMEOUT_MS * JEV_ATTEMPTS + EXTRACT_DEADLINE_MS + JEV_TIMEOUT_MS * JEV_ATTEMPTS);
     expect(RESOLVE_TIMEOUT_MS).toBeGreaterThan(READ_DEADLINE_MS);
   });
 

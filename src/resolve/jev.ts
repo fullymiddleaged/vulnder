@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { TEAMS, type Team } from '../stack/format';
 import type { Chip } from './catalog';
 import { MAX_TEXT_CHARS } from './extract';
-import { JEV_TIMEOUT_MS } from './limits';
+import { JEV_ATTEMPTS, JEV_TIMEOUT_MS } from './limits';
 import { HOSTINGS, rankableChips, SCALES, type AxisGuess, type StackProfile } from './profile';
 
 /**
@@ -181,19 +181,42 @@ export function parseJudgement(raw: unknown, fitCount: number, teamCount: number
 
 export { JEV_TIMEOUT_MS };
 
-async function runJev(ai: Ai, input: unknown): Promise<unknown> {
-  try {
-    return await ai.run(JEV_MODEL as keyof AiModels, input as never, { signal: AbortSignal.timeout(JEV_TIMEOUT_MS) });
-  } catch (err) {
-    // The name only: a message could echo the input.
-    const name = (err as { name?: unknown } | null)?.name;
-    console.error(`jev call failed: ${typeof name === 'string' ? name : typeof err}`);
-    return null;
+/** A Jev call slower than this is logged, with the data centre it ran from, to see where Jev runs slow. */
+export const JEV_SLOW_MS = 1_500;
+
+export type JevCall = 'screen' | 'judge';
+
+/** The Cloudflare data centre code (`request.cf.colo`), or '' for anything that isn't one, so a log line can't carry other text. */
+export function coloOf(colo: unknown): string {
+  return typeof colo === 'string' && /^[A-Z]{3}$/.test(colo) ? colo : '';
+}
+
+/**
+ * One Jev call, tried again once if it times out. Logs say which call, how
+ * long it took and where, never the text or the error's message (which could
+ * echo the input).
+ */
+async function runJev(ai: Ai, call: JevCall, input: unknown, colo: string): Promise<unknown> {
+  const where = colo ? ` in ${colo}` : '';
+  for (let attempt = 1; ; attempt++) {
+    const started = Date.now();
+    try {
+      const out = await ai.run(JEV_MODEL as keyof AiModels, input as never, { signal: AbortSignal.timeout(JEV_TIMEOUT_MS) });
+      const ms = Date.now() - started;
+      if (ms > JEV_SLOW_MS) console.warn(`jev ${call} slow: ${ms} ms${where}`);
+      return out;
+    } catch (err) {
+      const name = (err as { name?: unknown } | null)?.name;
+      const kind = typeof name === 'string' ? name.slice(0, 40) : typeof err;
+      const retry = kind === 'TimeoutError' && attempt < JEV_ATTEMPTS;
+      console.error(`jev ${call} failed: ${kind} after ${Date.now() - started} ms${where}${retry ? '; retrying' : ''}`);
+      if (!retry) return null;
+    }
   }
 }
 
-export async function screenText(ai: Ai, text: string): Promise<Screen | null> {
-  return parseScreen(await runJev(ai, screenRequest(text)));
+export async function screenText(ai: Ai, text: string, colo: unknown = null): Promise<Screen | null> {
+  return parseScreen(await runJev(ai, 'screen', screenRequest(text), coloOf(colo)));
 }
 
 /** The close matches worth asking about: every item of every rankable chip, once, up to the cap. */
@@ -217,10 +240,17 @@ export interface Judgement {
 }
 
 /** Jev's fit for each close match and team for each component; empty maps if Jev is unavailable. */
-export async function judgeStack(ai: Ai, text: string, profile: StackProfile, fitAsk: { item: string; label: string }[], teamAsk: string[]): Promise<Judgement> {
+export async function judgeStack(
+  ai: Ai,
+  text: string,
+  profile: StackProfile,
+  fitAsk: { item: string; label: string }[],
+  teamAsk: string[],
+  colo: unknown = null,
+): Promise<Judgement> {
   const out: Judgement = { fit: new Map(), team: new Map() };
   if (fitAsk.length + teamAsk.length === 0) return out;
-  const raw = await runJev(ai, judgeRequest(text, profile, fitAsk.map((t) => t.label), teamAsk));
+  const raw = await runJev(ai, 'judge', judgeRequest(text, profile, fitAsk.map((t) => t.label), teamAsk), coloOf(colo));
   const parsed = parseJudgement(raw, fitAsk.length, teamAsk.length);
   parsed?.fit.forEach((p, i) => p !== null && out.fit.set(fitAsk[i]!.item, p));
   parsed?.team.forEach((t, i) => t !== null && out.team.set(teamAsk[i]!, t));

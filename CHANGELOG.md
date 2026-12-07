@@ -4,6 +4,10 @@ Notable changes to Vulnder. Versions follow [semantic versioning](https://semver
 
 ## [Unreleased]
 
+### Fixed
+
+- When the AI check that screens a description, or the one that orders close matches, doesn't answer within 2 seconds, Vulnder asks it once more instead of carrying on without it. Reading a description can now take up to 24 seconds before the page offers to add items by hand, up from 22.
+
 ## [1.1.0] - 2026-11-20
 
 ### Changed

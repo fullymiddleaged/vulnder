@@ -13,8 +13,15 @@ export const MAX_MANIFEST_LINES = 300_000;
 /** Entries one lookup may send, which the Worker enforces; when a file has more, direct dependencies go first. */
 export const MAX_MANIFEST_ENTRIES = 5000;
 
-/** Each Jev call gives up after this and parsing carries on without it. Measured 0.4-1.4 s in October 2026. */
-export const JEV_TIMEOUT_MS = 3_000;
+/**
+ * Each Jev attempt gives up after this. Measured 0.4-1.4 s in October 2026 and
+ * 0.4-0.6 s in December, so a call this slow is more likely stuck than busy.
+ */
+export const JEV_TIMEOUT_MS = 2_000;
+/** A timed-out Jev call is tried once more; after that, parsing carries on without it. */
+export const JEV_ATTEMPTS = 2;
+/** The longest one Jev step (screen or judge) can take. */
+export const JEV_DEADLINE_MS = JEV_TIMEOUT_MS * JEV_ATTEMPTS;
 /**
  * Extraction asks the fallback model too once the first has taken this long,
  * or as soon as the first fails. The first measured 3.3-5.4 s on 2026-10-11
@@ -24,4 +31,4 @@ export const EXTRACT_HEDGE_MS = 8_000;
 /** Both extraction models are given up after this, and the request falls back to adding items by hand. */
 export const EXTRACT_DEADLINE_MS = 16_000;
 /** The longest reading a description spends on model calls: Jev's screen, extraction, then Jev's judgement. */
-export const READ_DEADLINE_MS = JEV_TIMEOUT_MS + EXTRACT_DEADLINE_MS + JEV_TIMEOUT_MS;
+export const READ_DEADLINE_MS = JEV_DEADLINE_MS + EXTRACT_DEADLINE_MS + JEV_DEADLINE_MS;

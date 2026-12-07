@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MAX_TEXT_CHARS } from '../src/resolve/limits';
+import { JEV_ATTEMPTS, MAX_TEXT_CHARS } from '../src/resolve/limits';
 import type { Chip } from '../src/resolve/catalog';
 import {
   blocks,
+  coloOf,
   fitTargets,
   INJECTION_BLOCK,
   JEV_MODEL,
+  JEV_SLOW_MS,
   judgeRequest,
   judgeStack,
   MAX_FIT_QUESTIONS,
@@ -23,6 +25,8 @@ import { choice, jevReply, noul } from './helpers/jev';
 const home: StackProfile = { scale: { value: 'home', confidence: 0.9 }, hosting: { value: 'on_prem', confidence: 0.7 } };
 
 afterEach(() => vi.restoreAllMocks());
+
+const timeout = () => new DOMException('The operation was aborted due to timeout', 'TimeoutError');
 
 describe('screen', () => {
   it('asks one injection question and a choice per axis, about the text alone', () => {
@@ -87,15 +91,47 @@ describe('screen', () => {
     const ai = { run: vi.fn(async () => Promise.reject(new Error('3040: Capacity temporarily exceeded'))) } as unknown as Ai;
     expect(await screenText(ai, 'Redis')).toBeNull();
     expect(ai.run).toHaveBeenCalledWith(JEV_MODEL, screenRequest('Redis'), { signal: expect.any(AbortSignal) });
-    // Only the error's name is logged, never a message that could echo the text.
-    expect(logged).toHaveBeenCalledWith('jev call failed: Error');
+    // Only the error's name is logged, never a message that could echo the text. Only a timeout is retried.
+    expect(logged).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^jev screen failed: Error after \d+ ms$/));
+    expect(ai.run).toHaveBeenCalledTimes(1);
   });
 
-  it('fails open when the model times out', async () => {
+  it('tries once more after a timeout, then fails open', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const ai = { run: vi.fn(async () => Promise.reject(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))) } as unknown as Ai;
-    expect(await screenText(ai, 'Redis')).toBeNull();
-    expect(logged).toHaveBeenCalledWith('jev call failed: TimeoutError');
+    const ai = { run: vi.fn(async () => Promise.reject(timeout())) } as unknown as Ai;
+    expect(await screenText(ai, 'Redis', 'LHR')).toBeNull();
+    expect(ai.run).toHaveBeenCalledTimes(JEV_ATTEMPTS);
+    expect(logged.mock.calls.map(([line]) => String(line).replace(/\d+ ms/, 'N ms'))).toEqual([
+      'jev screen failed: TimeoutError after N ms in LHR; retrying',
+      'jev screen failed: TimeoutError after N ms in LHR',
+    ]);
+  });
+
+  it('uses the second answer when the first attempt times out', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const run = vi.fn().mockRejectedValueOnce(timeout()).mockResolvedValueOnce(jevReply({ injection: noul(0.97) }));
+    expect(blocks(await screenText({ run } as unknown as Ai, 'Redis'))).toBe(true);
+    // Each attempt gets its own deadline.
+    const signals = run.mock.calls.map((call) => (call[2] as { signal: AbortSignal }).signal);
+    expect(signals).toHaveLength(2);
+    expect(signals[0]).not.toBe(signals[1]);
+  });
+
+  it('logs a slow call with where it ran, and nothing for a quick one', async () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const now = vi.spyOn(Date, 'now');
+    now.mockReturnValueOnce(1_000).mockReturnValueOnce(1_000 + JEV_SLOW_MS + 1);
+    const ai = { run: vi.fn(async () => jevReply({})) } as unknown as Ai;
+    await judgeStack(ai, 'x', home, [{ item: '?p:a/b', label: 'B' }], [], 'AMS');
+    expect(warned).toHaveBeenCalledExactlyOnceWith(`jev judge slow: ${JEV_SLOW_MS + 1} ms in AMS`);
+    now.mockReturnValueOnce(1_000).mockReturnValueOnce(1_000 + JEV_SLOW_MS);
+    await screenText(ai, 'x');
+    expect(warned).toHaveBeenCalledTimes(1);
+  });
+
+  it('logs a colo only if it looks like one', () => {
+    expect(coloOf('LHR')).toBe('LHR');
+    for (const bad of [undefined, null, 7, 'lhr', 'LHRX', 'L\nR', 'LHR ignore']) expect(coloOf(bad)).toBe('');
   });
 });
 
