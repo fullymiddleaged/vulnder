@@ -49,7 +49,7 @@
     "AI_MODEL": "@cf/google/gemma-4-26b-a4b-it",
     // Asked too when AI_MODEL is slow or fails (src/resolve/extract.ts); the
     // first answer wins. Must also support json_schema output. Empty: no fallback.
-    "AI_FALLBACK_MODEL": "@cf/qwen/qwen3-30b-a3b-fp8",
+    "AI_FALLBACK_MODEL": "@cf/qwen/qwen3.8-27b",
     // Daily caps on free-text parses that reach the model (cached parses are
     // free): per client, and in total. A parse is at most about 18 neurons
     // when both models are asked, so 500 a day stays inside the free plan's
@@ -114,7 +114,7 @@
         // per invocation; raise this only if Cloudflare confirms a higher one.
         "CRON_MAX_D1_QUERIES": "900",
         "AI_MODEL": "@cf/google/gemma-4-26b-a4b-it",
-        "AI_FALLBACK_MODEL": "@cf/qwen/qwen3-30b-a3b-fp8",
+        "AI_FALLBACK_MODEL": "@cf/qwen/qwen3.8-27b",
         "PARSE_DAILY_PER_CLIENT": "30",
         // Paid bills neurons past the free 10,000 a day, so the total is higher
         // here: 5,000 parses is about 90,000 neurons at most. Jev's AI Gateway

@@ -4,6 +4,10 @@ Notable changes to Vulnder. Versions follow [semantic versioning](https://semver
 
 ## [Unreleased]
 
+### Fixed
+
+- Reading a description has a working backup model again. Cloudflare retired the old backup on 20 November 2026, so when the main model was slow or failed, a lookup fell back to adding items by hand.
+
 ## [1.1.0] - 2026-11-20
 
 ### Changed
