@@ -76,7 +76,7 @@ In the EU? [docs/NIS2.md](docs/NIS2.md) maps Vulnder to NIS2 and the CRA, with a
 - **MCP and `/api/v1/` requests aren't logged or stored.** The stack travels in the request body, and neither calls a model.
 - **Stack URLs aren't logged.** IPs are used only as rate-limit keys or a daily-salted hash, and there's no analytics.
 - **Feed passes hold no stacks**, only keyed hashes, and are deleted after a day.
-- **Not indexed.** Stack pages and feeds are `noindex`, and no `Referer` is sent.
+- **Not indexed.** Stack pages and feeds are `noindex`, and a `Referer` never carries a stack: pages send only the site's origin, never the path or query, and feeds send none.
 
 Vulnder runs on Cloudflare, which sees every request, including the stack in the URL. If that's too much, self-host.
 

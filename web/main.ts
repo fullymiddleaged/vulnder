@@ -7,6 +7,7 @@ import { TURNSTILE_ACTION } from '../src/resolve/turnstile';
 import { describeHours } from '../src/lib/time';
 import {
   ApiError,
+  withCodes,
   getConfig,
   getFeed,
   getHealth,
@@ -120,6 +121,8 @@ let turnstileToken: string | null = null;
 let turnstileWidget: string | undefined;
 /** Set when the verification widget fails or can't load, so submitting says so instead of waiting forever. */
 let turnstileFailed = false;
+/** Why it failed: the widget's error code, or that its script never loaded. Shown, so a failure can be reported without developer tools. */
+let turnstileError: string | null = null;
 /** This browser's allowance of different stacks this hour; null until known. */
 let pass: PassStatus | null = null;
 
@@ -590,12 +593,13 @@ function mountTurnstile(box: HTMLElement): void {
   turnstileWidget = undefined;
   turnstileToken = null;
   turnstileFailed = false;
-  if (!config) return void (turnstileFailed = true);
+  turnstileError = null;
+  if (!config) return void ((turnstileFailed = true), (turnstileError = 'no-config'));
   const started = Date.now();
   const tryRender = () => {
     if (!box.isConnected) return;
     if (!window.turnstile) {
-      if (Date.now() - started > TURNSTILE_WAIT_MS) return void (turnstileFailed = true);
+      if (Date.now() - started > TURNSTILE_WAIT_MS) return void ((turnstileFailed = true), (turnstileError = 'script-not-loaded'));
       return void setTimeout(tryRender, 200);
     }
     turnstileWidget = window.turnstile.render(box, {
@@ -604,7 +608,8 @@ function mountTurnstile(box: HTMLElement): void {
       size: turnstileSize(box.clientWidth),
       callback: (token: string) => ((turnstileToken = token), (turnstileFailed = false)),
       'expired-callback': () => (turnstileToken = null),
-      'error-callback': () => ((turnstileToken = null), (turnstileFailed = true)),
+      // Returning true tells the widget the error is handled; the code goes into the failure message.
+      'error-callback': (code: unknown) => ((turnstileToken = null), (turnstileError = String(code ?? '').slice(0, 40) || null), (turnstileFailed = true)),
     });
   };
   tryRender();
@@ -785,7 +790,7 @@ let pendingUnmatched = 0;
  */
 function takeToken(failed: string, action?: HTMLElement): string | null {
   if (!turnstileToken) {
-    if (turnstileFailed) report(failed, action);
+    if (turnstileFailed) report(withCodes(failed, turnstileError ? [turnstileError] : []), action);
     else report('Please wait a moment for the verification check to finish, then try again.');
     return null;
   }
