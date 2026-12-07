@@ -653,15 +653,31 @@ describe('POST /api/resolve', () => {
     expect(aiCalls(e, env.AI_MODEL)).toHaveLength(1);
   });
 
-  it('handles a pasted manifest without the model', async () => {
+  it('never parses a manifest from text: the page sends manifests as candidates', async () => {
+    const siteverify = stubTurnstile();
+    const e = testEnv(async () => MODEL_REPLY);
+    const lockfile = JSON.stringify({ dependencies: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`pkg${i}`, '1.0.0'])) });
+    expect(lockfile.length).toBeGreaterThan(MAX_TEXT_CHARS);
+    const res = await post({ text: lockfile, turnstileToken: 't' }, e);
+    expect(res.status).toBe(413);
+    // Refused before Turnstile or the model.
+    expect(siteverify).not.toHaveBeenCalled();
+    expect(aiCalls(e)).toHaveLength(0);
+  });
+
+  it('handles manifest entries without the model', async () => {
     stubTurnstile();
     const e = testEnv(async () => {
       throw new Error('model must not be called');
     });
-    const text = JSON.stringify({ dependencies: { next: '14.2.3' }, devDependencies: { vitest: '^4.1.0' } });
-    const res = await post({ text, turnstileToken: 't' }, e);
-    const body = (await res.json()) as { source: string; format: string; chips: { items: { item: string }[] }[] };
-    expect(body).toMatchObject({ source: 'manifest', format: 'package.json' });
+    const candidates = [
+      { kind: 'package', ecosystem: 'npm', name: 'next', version: '14.2.3' },
+      { kind: 'package', ecosystem: 'npm', name: 'vitest', version: null },
+    ];
+    const res = await post({ candidates, turnstileToken: 't' }, e);
+    const body = (await res.json()) as { source: string; chips: { items: { item: string }[] }[] };
+    expect(body).toMatchObject({ source: 'manifest' });
+    expect(body).not.toHaveProperty('format');
     expect(body.chips.map((c) => c.items[0]!.item)).toEqual(['npm:next@14.2.3', 'npm:vitest']);
     // Manifests never reach Jev, so they get no profile.
     expect(body).toMatchObject({ profile: { scale: { value: null, confidence: 0 }, hosting: { value: null, confidence: 0 } } });
@@ -790,7 +806,7 @@ describe('POST /api/resolve', () => {
     expect(await capped.json()).toMatchObject({ fallback: 'manual' });
     // Another client is unaffected; manifests never count.
     expect((await post({ text: `nginx ${textSalt}`, turnstileToken: 't' }, e, { 'cf-connecting-ip': '203.0.113.8' })).status).toBe(200);
-    expect((await post({ text: JSON.stringify({ dependencies: { next: '14.2.3' } }), turnstileToken: 't' }, e)).status).toBe(200);
+    expect((await post({ candidates: [{ kind: 'package', ecosystem: 'npm', name: 'next', version: '14.2.3' }], turnstileToken: 't' }, e)).status).toBe(200);
     expect(aiCalls(e, env.AI_MODEL)).toHaveLength(2);
   });
 
@@ -980,7 +996,7 @@ describe('Jev at request time', () => {
   it('never sends a manifest to Jev', async () => {
     stubTurnstile();
     const e = testEnv(async () => MODEL_REPLY);
-    await post({ text: JSON.stringify({ dependencies: { next: '14.2.3' } }), turnstileToken: 't' }, e);
+    await post({ candidates: [{ kind: 'package', ecosystem: 'npm', name: 'next', version: '14.2.3' }], turnstileToken: 't' }, e);
     expect(aiCalls(e)).toHaveLength(0);
   });
 });
