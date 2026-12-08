@@ -11,7 +11,6 @@ import { ExtractionUnavailable, extractWithFallback, keepMentioned, MAX_TEXT_CHA
 import { looksLikeInjection } from '../resolve/injection';
 import { MAX_MANIFEST_ENTRIES } from '../resolve/limits';
 import { blocks, fitTargets, judgeStack, screenText, teamTargets, type Judgement } from '../resolve/jev';
-import { parseManifest } from '../resolve/manifests';
 import { markEsu } from '../resolve/esu';
 import { canRank, isEnterprise, markTeams, NO_PROFILE, orderByFit, parseProfile, type StackProfile } from '../resolve/profile';
 import type { Candidate } from '../resolve/types';
@@ -35,8 +34,8 @@ import type { AppEnv } from '../types';
  *   and the profile.
  */
 
+/** Room for MAX_MANIFEST_ENTRIES candidates; free text is held to MAX_TEXT_CHARS. */
 const MAX_BODY_BYTES = 1_000_000;
-const MAX_MANIFEST_TEXT = 200_000;
 const PARSE_CACHE_SECONDS = 7 * 86_400;
 /**
  * Extraction is 7-10 neurons a call. A slow parse also asks the fallback
@@ -70,8 +69,8 @@ const CandidateInput = z.discriminatedUnion('kind', [
 const Body = z
   .object({
     turnstileToken: z.string().max(2048),
-    text: z.string().max(MAX_MANIFEST_TEXT).optional(),
-    filename: z.string().max(255).optional(),
+    // Free text only: the page parses pasted and uploaded manifests itself and sends candidates.
+    text: z.string().optional(),
     candidates: z.array(CandidateInput).max(MAX_MANIFEST_ENTRIES).optional(),
   })
   .refine((b) => (b.text === undefined) !== (b.candidates === undefined), { message: 'send either text or candidates' });
@@ -109,6 +108,10 @@ export const resolve = new Hono<AppEnv>().post('/', async (c) => {
   } catch {
     return c.json({ error: 'invalid JSON' }, 400);
   }
+  // Refused before Turnstile, so an over-long description costs no siteverify call.
+  if (body.text !== undefined && body.text.length > MAX_TEXT_CHARS) {
+    return c.json({ error: `descriptions are limited to ${MAX_TEXT_CHARS} characters; upload a manifest file instead` }, 413);
+  }
 
   // Passing Turnstile earns a feed pass (src/lib/pass.ts), unless this browser has a live one.
   const refused = await earnPass(c, body.turnstileToken);
@@ -119,45 +122,33 @@ export const resolve = new Hono<AppEnv>().post('/', async (c) => {
   let profile = NO_PROFILE;
   let text: string | null = null;
   let source: 'manifest' | 'model';
-  let format: string | undefined;
   if (body.candidates) {
     candidates = body.candidates as Candidate[];
     source = 'manifest';
   } else {
-    const input = body.text!;
-    const manifest = parseManifest(input, body.filename);
-    if (manifest) {
-      candidates = manifest.candidates;
-      source = 'manifest';
-      format = manifest.format;
-    } else {
-      text = input;
-      if (text.length > MAX_TEXT_CHARS) {
-        return c.json({ error: `descriptions are limited to ${MAX_TEXT_CHARS} characters; upload a manifest file instead` }, 413);
+    text = body.text!;
+    if (!text.trim()) return c.json({ error: 'nothing to resolve' }, 400);
+    if (looksLikeInjection(text)) return c.json(BLOCKED, 422);
+    source = 'model';
+    const quota = () =>
+      takeDailyQuota(
+        new D1BindingStore(c.env.DB),
+        'parse',
+        client,
+        { perClient: limitFromVar(c.env.PARSE_DAILY_PER_CLIENT, DEFAULT_PARSE_PER_CLIENT), total: limitFromVar(c.env.PARSE_DAILY_TOTAL, DEFAULT_PARSE_TOTAL) },
+        new Date(),
+      );
+    try {
+      ({ candidates, profile } = await cachedParse(c.env, text, quota));
+    } catch (err) {
+      if (err instanceof InjectionBlocked) return c.json(BLOCKED, 422);
+      if (err instanceof QuotaExceeded && err.result === 'client-limit') {
+        return c.json({ error: `you've reached today's limit for free-text parsing; ${MANUAL_HINT}`, fallback: 'manual' }, 429);
       }
-      if (!text.trim()) return c.json({ error: 'nothing to resolve' }, 400);
-      if (looksLikeInjection(text)) return c.json(BLOCKED, 422);
-      source = 'model';
-      const quota = () =>
-        takeDailyQuota(
-          new D1BindingStore(c.env.DB),
-          'parse',
-          client,
-          { perClient: limitFromVar(c.env.PARSE_DAILY_PER_CLIENT, DEFAULT_PARSE_PER_CLIENT), total: limitFromVar(c.env.PARSE_DAILY_TOTAL, DEFAULT_PARSE_TOTAL) },
-          new Date(),
-        );
-      try {
-        ({ candidates, profile } = await cachedParse(c.env, text, quota));
-      } catch (err) {
-        if (err instanceof InjectionBlocked) return c.json(BLOCKED, 422);
-        if (err instanceof QuotaExceeded && err.result === 'client-limit') {
-          return c.json({ error: `you've reached today's limit for free-text parsing; ${MANUAL_HINT}`, fallback: 'manual' }, 429);
-        }
-        if (err instanceof ExtractionUnavailable || err instanceof QuotaExceeded) {
-          return c.json({ error: `free-text parsing is unavailable right now; ${MANUAL_HINT}`, fallback: 'manual' }, 503);
-        }
-        throw err;
+      if (err instanceof ExtractionUnavailable || err instanceof QuotaExceeded) {
+        return c.json({ error: `free-text parsing is unavailable right now; ${MANUAL_HINT}`, fallback: 'manual' }, 503);
       }
+      throw err;
     }
   }
 
@@ -182,7 +173,7 @@ export const resolve = new Hono<AppEnv>().post('/', async (c) => {
     // "…2012 R2 with ESU": paid extended support the user says they have (src/resolve/esu.ts).
     chips = markEsu(chips, text);
   }
-  return c.json({ source, format, ...result, chips, profile }, 200, { 'Cache-Control': 'no-store' });
+  return c.json({ source, ...result, chips, profile }, 200, { 'Cache-Control': 'no-store' });
 });
 
 const BLOCKED = {
