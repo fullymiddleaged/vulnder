@@ -4,6 +4,11 @@ Notable changes to Vulnder. Versions follow [semantic versioning](https://semver
 
 ## [Unreleased]
 
+### Changed
+
+- When the verification check fails or is refused, the message now ends with Cloudflare's error code or the server's reason, so the failure can be reported without opening developer tools.
+- Pages now send their origin (`https://vulnder.com`) as the `Referer`, and still never the path or the stack in the link. This is meant to help the verification check pass in some less common browsers, where it failed when no `Referer` was sent.
+
 ### Fixed
 
 - When the AI check that screens a description, or the one that orders close matches, doesn't answer within 2 seconds, Vulnder asks it once more instead of carrying on without it. Reading a description can now take up to 24 seconds before the page offers to add items by hand, up from 22.

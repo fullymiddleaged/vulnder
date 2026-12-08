@@ -1,6 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { EXTRACT_DEADLINE_MS, EXTRACT_HEDGE_MS, JEV_ATTEMPTS, JEV_TIMEOUT_MS } from '../src/resolve/limits';
-import { ApiError, oneAtATime, READ_DEADLINE_MS, READ_SLOW_MS, readHint, request, RESOLVE_TIMEOUT_MS } from '../web/api';
+import { ApiError, json, oneAtATime, READ_DEADLINE_MS, READ_SLOW_MS, readHint, request, RESOLVE_TIMEOUT_MS, withCodes } from '../web/api';
+
+describe('error codes', () => {
+  it("shows why a verification check was refused, so it can be reported without developer tools", async () => {
+    const refused = Response.json({ error: 'verification failed; reload the page and try again', codes: ['hostname-mismatch'] }, { status: 403 });
+    await expect(json(refused)).rejects.toMatchObject({ status: 403, message: 'verification failed; reload the page and try again (hostname-mismatch)' });
+    expect(withCodes('The check failed.', ['600010'])).toBe('The check failed. (600010)');
+  });
+
+  it('leaves the message alone without codes, and shows only short code-shaped ones', () => {
+    expect(withCodes('Failed.', undefined)).toBe('Failed.');
+    expect(withCodes('Failed.', [])).toBe('Failed.');
+    expect(withCodes('Failed.', 'x')).toBe('Failed.');
+    expect(withCodes('Failed.', [42, '<b>', 'x'.repeat(41), 'a', 'b', 'c', 'd'])).toBe('Failed. (a, b, c)');
+  });
+});
 
 describe('reading a description', () => {
   it("waits longer than the server's own model deadlines, so the manual fallback answers first", () => {
