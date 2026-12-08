@@ -930,6 +930,28 @@ describe('Jev at request time', () => {
     expect(body.chips[0]!.items.some((i) => i.item.includes(';') || i.item.startsWith('!'))).toBe(false);
   });
 
+  it('retries a timed-out screen and logs where it ran, never the text', async () => {
+    stubTurnstile();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let calls = 0;
+    const e = testEnv(async () => SWITCHES_REPLY, true, async (input) => {
+      if (isScreen(input) && calls++ === 0) throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+      return homeJev(input);
+    });
+    const text = `Cisco switches in my home lab ${++textSalt}`;
+    const req = new Request('http://localhost/api/resolve', {
+      method: 'POST',
+      body: JSON.stringify({ text, turnstileToken: 't' }),
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.7' },
+      cf: { colo: 'LHR' },
+    } as RequestInit);
+    const body = (await (await app.request(req, undefined, e)).json()) as Body;
+    // The second attempt's profile is used.
+    expect(body.profile).toMatchObject({ scale: { value: 'home' } });
+    expect(aiCalls(e, JEV_MODEL)).toHaveLength(3);
+    expect(logged).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^jev screen failed: TimeoutError after \d+ ms in LHR; retrying$/));
+  });
+
   it('orders close matches by Jev’s fit, without hiding any, and caches both calls', async () => {
     stubTurnstile();
     const e = testEnv(async () => SWITCHES_REPLY, true, homeJev);

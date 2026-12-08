@@ -86,6 +86,8 @@ export const resolve = new Hono<AppEnv>().post('/', async (c) => {
   if (locked) return passLimited(c, lockedStatus(locked, passLimit(c.env.PASS_STACKS)), now);
 
   const ip = c.req.header('cf-connecting-ip') ?? null;
+  // Where Jev's slow or failed calls ran from, for the logs (src/resolve/jev.ts).
+  const colo = (c.req.raw.cf as { colo?: unknown } | undefined)?.colo;
   // Limits and daily counts go by IPv6 /64, not the full address (src/lib/client.ts).
   const client = clientKey(ip);
   if (c.env.RESOLVE_LIMITER) {
@@ -139,7 +141,7 @@ export const resolve = new Hono<AppEnv>().post('/', async (c) => {
         new Date(),
       );
     try {
-      ({ candidates, profile } = await cachedParse(c.env, text, quota));
+      ({ candidates, profile } = await cachedParse(c.env, text, quota, colo));
     } catch (err) {
       if (err instanceof InjectionBlocked) return c.json(BLOCKED, 422);
       if (err instanceof QuotaExceeded && err.result === 'client-limit') {
@@ -166,7 +168,7 @@ export const resolve = new Hono<AppEnv>().post('/', async (c) => {
     const fitAsk = canRank(profile) ? fitTargets(chips) : [];
     const teamAsk = enterprise ? teamTargets(chips) : [];
     const { fit, team } =
-      fitAsk.length + teamAsk.length > 0 ? await cachedJudgement(c.env, text, profile, fitAsk, teamAsk) : { fit: new Map<string, number>(), team: new Map<string, Team>() };
+      fitAsk.length + teamAsk.length > 0 ? await cachedJudgement(c.env, text, profile, fitAsk, teamAsk, colo) : { fit: new Map<string, number>(), team: new Map<string, Team>() };
     chips = orderByFit(chips, fit);
     // The fixed table fills what Jev left out, so teams appear even when Jev doesn't answer.
     if (enterprise) chips = markTeams(chips, team);
@@ -212,7 +214,7 @@ async function openParseCache(): Promise<Cache | null> {
  * the extraction model lists its components. A refusal is cached too, so
  * repeating the text costs nothing.
  */
-async function cachedParse(env: Env, text: string, quota: () => Promise<QuotaResult>): Promise<Parse> {
+async function cachedParse(env: Env, text: string, quota: () => Promise<QuotaResult>, colo: unknown): Promise<Parse> {
   const key = new Request(`https://parse-cache.vulnder.invalid/v2/${encodeURIComponent(env.AI_MODEL)}/${await sha256Hex(normalizeInput(text))}`);
   const cache = await openParseCache();
   const hit = cache ? await cache.match(key) : undefined;
@@ -225,7 +227,7 @@ async function cachedParse(env: Env, text: string, quota: () => Promise<QuotaRes
   const allowed = await quota();
   if (allowed !== 'ok') throw new QuotaExceeded(allowed);
   // Fails open: without an answer, the fence and grounding still apply.
-  const screen = await screenText(env.AI, text);
+  const screen = await screenText(env.AI, text, colo);
   if (blocks(screen)) {
     if (cache) await cache.put(key, Response.json({ blocked: true }, { headers: cacheHeaders }));
     throw new InjectionBlocked();
@@ -250,7 +252,14 @@ async function cachedParse(env: Env, text: string, quota: () => Promise<QuotaRes
  * parse's quota covers it; a repeat costs nothing unless the catalog has
  * changed the matches.
  */
-async function cachedJudgement(env: Env, text: string, profile: StackProfile, fitAsk: { item: string; label: string }[], teamAsk: string[]): Promise<Judgement> {
+async function cachedJudgement(
+  env: Env,
+  text: string,
+  profile: StackProfile,
+  fitAsk: { item: string; label: string }[],
+  teamAsk: string[],
+  colo: unknown,
+): Promise<Judgement> {
   const asked = await sha256Hex(JSON.stringify([fitAsk.map((t) => t.item), teamAsk]));
   const key = new Request(`https://parse-cache.vulnder.invalid/judge/v2/${await sha256Hex(normalizeInput(text))}/${asked}`);
   const cache = await openParseCache();
@@ -259,7 +268,7 @@ async function cachedJudgement(env: Env, text: string, profile: StackProfile, fi
     const stored = (await hit.json()) as { fit?: unknown; team?: unknown } | null;
     return { fit: entries(stored?.fit, (v): v is number => typeof v === 'number'), team: entries(stored?.team, (v): v is Team => typeof v === 'string' && isTeam(v)) };
   }
-  const judged = await judgeStack(env.AI, text, profile, fitAsk, teamAsk);
+  const judged = await judgeStack(env.AI, text, profile, fitAsk, teamAsk, colo);
   // Nothing is cached when Jev didn't answer, so the next request asks again.
   if (cache && judged.fit.size + judged.team.size > 0) {
     await cache.put(key, Response.json({ fit: [...judged.fit], team: [...judged.team] }, { headers: cacheHeaders }));
