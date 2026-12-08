@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Chip } from '../src/resolve/catalog';
-import { canRank, isEnterprise, markTeams, MIN_RANK_CONFIDENCE, NO_PROFILE, orderByFit, parseProfile, rankableChips, type StackProfile } from '../src/resolve/profile';
+import { isEnterprise, markTeams, MIN_RANK_CONFIDENCE, NO_PROFILE, orderByPick, parseProfile, rankableChips, type StackProfile } from '../src/resolve/profile';
 
 const close = (item: string) => ({ item, label: item, close: true, known: true });
 const exact = (item: string) => ({ item, label: item, close: false, known: true });
@@ -12,40 +12,29 @@ const ONE_CLOSE: Chip = { input: 'Grafanna', status: 'resolved', items: [close('
 
 const home: StackProfile = { scale: { value: 'home', confidence: 0.9 }, hosting: { value: null, confidence: 0 } };
 
-describe('canRank', () => {
-  it('needs one axis known with enough confidence', () => {
-    expect(canRank(NO_PROFILE)).toBe(false);
-    expect(canRank(home)).toBe(true);
-    expect(canRank({ ...home, scale: { value: 'home', confidence: 0.49 } })).toBe(false);
-    expect(canRank({ scale: { value: null, confidence: 0 }, hosting: { value: 'cloud', confidence: 0.5 } })).toBe(true);
-  });
-});
-
 describe('rankableChips', () => {
   it('picks chips with several close matches and nothing exact', () => {
     expect(rankableChips([SWITCHES, POSTGRES, ONE_CLOSE, NGINX])).toEqual([SWITCHES, NGINX]);
   });
 });
 
-describe('orderByFit', () => {
-  it('puts the best fit first, leaves other chips alone and never drops an item', () => {
-    const fit = new Map([
-      ['?p:cisco/ios_xe', 0.1],
-      ['?p:cisco/small_business_switches', 0.9],
-      ['?p:cisco/nx_os', 0.2],
-      ['p:postgresql/postgresql', 0],
+describe('orderByPick', () => {
+  it('moves the picked item first, keeps the rest in catalog order and never drops one', () => {
+    const picks = new Map([
+      ['Cisco switches', '?p:cisco/small_business_switches'],
+      ['Postgres', 'p:postgresql/postgresql'],
     ]);
-    const [switches, postgres] = orderByFit([SWITCHES, POSTGRES], fit);
-    expect(switches!.items.map((i) => i.item)).toEqual(['?p:cisco/small_business_switches', '?p:cisco/nx_os', '?p:cisco/ios_xe']);
+    const [switches, postgres] = orderByPick([SWITCHES, POSTGRES], picks);
+    expect(switches!.items.map((i) => i.item)).toEqual(['?p:cisco/small_business_switches', '?p:cisco/ios_xe', '?p:cisco/nx_os']);
     expect(postgres).toBe(POSTGRES);
     // The input is not mutated.
     expect(SWITCHES.items[0]!.item).toBe('?p:cisco/ios_xe');
   });
 
-  it('treats unjudged items as neutral and keeps catalog order for ties', () => {
-    const [switches] = orderByFit([SWITCHES], new Map([['?p:cisco/small_business_switches', 0.6]]));
-    expect(switches!.items.map((i) => i.item)).toEqual(['?p:cisco/small_business_switches', '?p:cisco/ios_xe', '?p:cisco/nx_os']);
-    expect(orderByFit([SWITCHES], new Map())[0]!.items).toEqual(SWITCHES.items);
+  it('ignores a pick that is already first or is not one of the items', () => {
+    expect(orderByPick([SWITCHES], new Map([['Cisco switches', '?p:cisco/ios_xe']]))[0]).toBe(SWITCHES);
+    expect(orderByPick([SWITCHES], new Map([['Cisco switches', '?p:evil/injected']]))[0]).toBe(SWITCHES);
+    expect(orderByPick([SWITCHES], new Map())[0]).toBe(SWITCHES);
   });
 });
 
@@ -74,28 +63,16 @@ describe('markTeams', () => {
   const items = (chips: Chip[]) => chips.map((c) => c.items.map((i) => [i.item, i.team ?? null]));
   const OBSCURE: Chip = { input: 'Frobnicator', status: 'resolved', items: [exact('p:someone/frobnicator')] };
 
-  it("gives every item of a chip Jev's team, ahead of the table's guess", () => {
-    const marked = markTeams([NGINX, POSTGRES], new Map([['nginx', 'network']]));
-    expect(items(marked)).toEqual([
-      [
-        ['?p:f5/nginx;network', 'network'],
-        ['?p:nginx/nginx;network', 'network'],
-      ],
-      [['p:postgresql/postgresql;database', 'database']],
-    ]);
-  });
-
-  it("fills what Jev left out from the table, and leaves an item it doesn't know without a team", () => {
-    const marked = markTeams([SWITCHES, OBSCURE], new Map());
+  it("gives each item the fixed table's team, and leaves an item it doesn't know without one", () => {
+    const marked = markTeams([SWITCHES, POSTGRES, OBSCURE]);
     expect(marked[0]!.items.every((i) => i.team === 'network')).toBe(true);
-    expect(marked[1]).toBe(OBSCURE);
-    const judged = markTeams([OBSCURE], new Map([['Frobnicator', 'business']]));
-    expect(items(judged)).toEqual([[['p:someone/frobnicator;business', 'business']]]);
+    expect(items([marked[1]!])).toEqual([[['p:postgresql/postgresql;database', 'database']]]);
+    expect(marked[2]).toBe(OBSCURE);
   });
 
   it('keeps other marks and never adds, drops or reorders items', () => {
-    const marked = markTeams([SWITCHES, { input: 'edge', status: 'resolved', items: [close('?p:f5/nginx@1.27')] }], new Map([['edge', 'platform']]));
+    const marked = markTeams([SWITCHES, { input: 'pg', status: 'resolved', items: [close('?p:postgresql/postgresql@16')] }]);
     expect(marked[0]!.items.map((i) => i.label)).toEqual(SWITCHES.items.map((i) => i.label));
-    expect(marked[1]!.items[0]!.item).toBe('?p:f5/nginx@1.27;platform');
+    expect(marked[1]!.items[0]!.item).toBe('?p:postgresql/postgresql@16;database');
   });
 });

@@ -116,7 +116,11 @@ export async function resolveCandidates(store: Store, input: Candidate[]): Promi
   const twinKeys = candidates.flatMap((c) => (c.kind === 'package' && c.direct ? (twinOf(c.name) ?? []) : []));
   const aliasItems = [...new Set(candidates.flatMap((c) => ownValue(ALIASES, normalizeKey(c.name) ?? '') ?? []))];
   const products = candidates.filter((c): c is ProductCandidate => c.kind === 'product');
-  const lines = products.map((p) => lineFor(p.name, p.vendor));
+  // A version read out of the name ("RHEL 9") is checked like any other, so "nginx 1.0 111…" can't make an invalid item.
+  const lines = products.map((p) => {
+    const m = lineFor(p.name, p.vendor);
+    return m?.version && !isStackVersion(m.version) ? { ...m, version: null } : m;
+  });
   // A distribution brings its kernel: one more exact key to check.
   if (lines.some((m) => m?.line.kernel)) aliasItems.push(KERNEL_ITEM);
   const queries = [...new Set(products.flatMap((p, i) => (lines[i] ? [] : [normalizeKey(p.name)])).filter((k): k is string => !!k && !ownValue(ALIASES, k)))];

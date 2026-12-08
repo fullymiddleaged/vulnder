@@ -25,7 +25,7 @@ export interface Chip {
 }
 
 export interface ResolveResponse {
-  source: 'manifest' | 'model';
+  source: 'manifest' | 'text';
   chips: Chip[];
   droppedTransitive: number;
   /** What kind of stack this looks like; only used to order close matches. */
