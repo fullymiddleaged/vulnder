@@ -13,7 +13,7 @@ interface __BaseEnv_Env {
 	INGEST_RUNTIME: "worker" | "actions";
 	CRON_MAX_D1_QUERIES?: "900";
 	AI_MODEL: "@cf/google/gemma-4-26b-a4b-it";
-	AI_FALLBACK_MODEL: "@cf/qwen/qwen3-30b-a3b-fp8";
+	AI_FALLBACK_MODEL: "@cf/qwen/qwen3.8-27b";
 	PARSE_DAILY_PER_CLIENT: "30";
 	PARSE_DAILY_TOTAL: "5000" | "500";
 	TURNSTILE_SECRET_KEY: string;
@@ -36,7 +36,7 @@ declare namespace Cloudflare {
 		INGEST_RUNTIME: "worker";
 		CRON_MAX_D1_QUERIES: "900";
 		AI_MODEL: "@cf/google/gemma-4-26b-a4b-it";
-		AI_FALLBACK_MODEL: "@cf/qwen/qwen3-30b-a3b-fp8";
+		AI_FALLBACK_MODEL: "@cf/qwen/qwen3.8-27b";
 		PARSE_DAILY_PER_CLIENT: "30";
 		PARSE_DAILY_TOTAL: "5000";
 		TURNSTILE_SECRET_KEY: string;
