@@ -54,7 +54,7 @@ npm run dev                           # http://localhost:8787
 | `BASE_URL`, `DISPLAY_NAME` | Vars | Public URL and name |
 | `INGEST_RUNTIME` | Var | `actions` (free plan) or `worker` (Paid cron) |
 | `AI_MODEL` | Var | Workers AI model ID (default `@cf/google/gemma-4-26b-a4b-it`) |
-| `AI_FALLBACK_MODEL` | Var | Asked too when `AI_MODEL` hasn't answered within 8 s or fails; the first answer wins (default `@cf/qwen/qwen3-30b-a3b-fp8`; empty turns it off) |
+| `AI_FALLBACK_MODEL` | Var | Asked too when `AI_MODEL` hasn't answered within 8 s or fails; the first answer wins (default `@cf/qwen/qwen3.8-27b`; empty turns it off) |
 | `PARSE_DAILY_PER_CLIENT`, `PARSE_DAILY_TOTAL` | Vars | Daily caps on free-text parses that reach the model (defaults 30 and 500; `deploy:paid` sets the total to 5,000; cached parses are free) |
 | `TURNSTILE_SITE_KEY` | Var | Public Turnstile key; tokens must come from `BASE_URL`'s hostname |
 | `TURNSTILE_SECRET_KEY` | Secret | Required; `/api/resolve` refuses requests without it |

@@ -9,6 +9,10 @@ Notable changes to Vulnder. Versions follow [semantic versioning](https://semver
 - When the verification check fails or is refused, the message now ends with Cloudflare's error code or the server's reason, so the failure can be reported without opening developer tools.
 - Pages now send their origin (`https://vulnder.com`) as the `Referer`, and still never the path or the stack in the link. This is meant to help the verification check pass in some less common browsers, where it failed when no `Referer` was sent.
 
+### Fixed
+
+- Reading a description has a working backup model again. Cloudflare retired the old backup on 20 November 2026, so when the main model was slow or failed, a lookup fell back to adding items by hand.
+
 ## [1.1.0] - 2026-11-20
 
 ### Changed
