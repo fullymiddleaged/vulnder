@@ -9,10 +9,12 @@ Notable changes to Vulnder. Versions follow [semantic versioning](https://semver
 - When the verification check fails or is refused, the message now ends with Cloudflare's error code or the server's reason, so the failure can be reported without opening developer tools.
 - Pages now send their origin (`https://vulnder.com`) as the `Referer`, and still never the path or the stack in the link. This is meant to help the verification check pass in some less common browsers, where it failed when no `Referer` was sent.
 
+- Reading a description makes one call to Jev, the AI check, instead of two. It still refuses text aimed at an AI and reads the stack's scale and hosting, and where a name matches several products it picks the one the description most likely means, which is moved first; nothing is hidden. Teams on enterprise stacks now come from Vulnder's fixed table only, and can still be changed on the Edit page.
+
 ### Fixed
 
 - Reading a description has a working backup model again. Cloudflare retired the old backup on 20 November 2026, so when the main model was slow or failed, a lookup fell back to adding items by hand.
-- When the AI check that screens a description, or the one that orders close matches, doesn't answer within 2 seconds, Vulnder asks it once more instead of carrying on without it. Reading a description can now take up to 24 seconds before the page offers to add items by hand, up from 22.
+- A long pasted list (30 products or so) no longer fails with "free-text parsing is unavailable". Vulnder now finds the names and versions in a description itself and looks them up in its catalog, which takes well under a second; the extraction model is asked only when it finds no names at all.
 
 ## [1.1.0] - 2026-11-20
 

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { Chip } from './catalog';
-import { formatItem, parseStack, withMarks, type Team } from '../stack/format';
+import { formatItem, parseStack, withMarks } from '../stack/format';
 import { guessTeam } from '../stack/teams';
 
 /**
@@ -8,10 +8,9 @@ import { guessTeam } from '../stack/teams';
  * small business or home) and hosting (cloud or on-premises). Jev reads both
  * from the person's own words (jev.ts); manifests get no profile.
  *
- * The profile decides only whether close matches are worth reordering. When
- * one axis is clear enough, Jev judges how well each close match fits the
- * description, and fixed logic sorts by that: a home lab asking about "Cisco
- * switches" sees small-business gear first. Nothing is hidden or added, and
+ * The profile decides only whether a stack gets teams (an enterprise one
+ * does). Separately, Jev may pick which close match an ambiguous name means,
+ * and fixed logic moves that one first. Nothing is hidden or added, and
  * exact matches are left alone.
  */
 
@@ -36,9 +35,6 @@ export const NO_PROFILE: StackProfile = { scale: { value: null, confidence: 0 },
 /** Below this, an axis doesn't count as known. */
 export const MIN_RANK_CONFIDENCE = 0.5;
 
-/** A close match Jev wasn't asked about fits as well as a coin toss. */
-export const NEUTRAL_FIT = 0.5;
-
 const confidence = z.number().min(0).max(1);
 const StoredProfile = z.object({
   scale: z.object({ value: z.enum(SCALES).nullable(), confidence }),
@@ -51,29 +47,23 @@ export function parseProfile(raw: unknown): StackProfile {
   return parsed.success ? parsed.data : NO_PROFILE;
 }
 
-/** True when at least one axis is known well enough to judge fit against. */
-export function canRank(profile: StackProfile): boolean {
-  return [profile.scale, profile.hosting].some((a) => a.value !== null && a.confidence >= MIN_RANK_CONFIDENCE);
-}
-
 /** Chips whose items are all close matches, with more than one to order. */
 export function rankableChips(chips: Chip[]): Chip[] {
   return chips.filter((chip) => chip.items.length > 1 && chip.items.every((i) => i.close));
 }
 
 /**
- * Each rankable chip's close matches, best fit first. Items without a fit
- * count as neutral, and the sort is stable, so catalog order breaks ties.
+ * Each rankable chip with the item Jev picked for its input moved first; the
+ * rest keep catalog order. Nothing is added or removed, and a pick that isn't
+ * one of the chip's items (the catalog changed since it was cached) is ignored.
  */
-export function orderByFit(chips: Chip[], fit: ReadonlyMap<string, number>): Chip[] {
+export function orderByPick(chips: Chip[], picks: ReadonlyMap<string, string>): Chip[] {
   const rankable = new Set(rankableChips(chips));
   return chips.map((chip) => {
-    if (!rankable.has(chip)) return chip;
-    const items = chip.items
-      .map((item) => ({ item, fit: fit.get(item.item) ?? NEUTRAL_FIT }))
-      .sort((a, b) => b.fit - a.fit)
-      .map(({ item }) => item);
-    return { ...chip, items };
+    const pick = rankable.has(chip) ? picks.get(chip.input) : undefined;
+    const n = pick === undefined ? -1 : chip.items.findIndex((i) => i.item === pick);
+    if (n <= 0) return chip;
+    return { ...chip, items: [chip.items[n]!, ...chip.items.slice(0, n), ...chip.items.slice(n + 1)] };
   });
 }
 
@@ -87,16 +77,15 @@ export function isEnterprise(profile: StackProfile): boolean {
 }
 
 /**
- * Gives every item a team: Jev's answer for its chip's input first, then the
- * fixed table's guess, so Unassigned is only what neither knows. Nothing is
- * added, removed or reordered; the person can change a team on the Edit page.
+ * Gives every item the fixed table's team (src/stack/teams.ts), so
+ * Unassigned is only what it doesn't know. Nothing is added, removed or
+ * reordered; the person can change a team on the Edit page.
  */
-export function markTeams(chips: Chip[], teams: ReadonlyMap<string, Team>): Chip[] {
+export function markTeams(chips: Chip[]): Chip[] {
   return chips.map((chip) => {
-    const judged = teams.get(chip.input);
     const items = chip.items.map((i) => {
       const parsed = parseStack(i.item)[0]!;
-      const team = judged ?? guessTeam(parsed);
+      const team = guessTeam(parsed);
       if (!team) return i;
       return { ...i, item: formatItem(withMarks(parsed, { close: parsed.close, team })), team };
     });

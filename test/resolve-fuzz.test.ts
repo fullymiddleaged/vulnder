@@ -3,6 +3,7 @@ import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/index';
 import { resolveCandidates } from '../src/resolve/catalog';
+import { scanText } from '../src/resolve/scan';
 import { SITEVERIFY_URL } from '../src/resolve/turnstile';
 import type { Candidate } from '../src/resolve/types';
 import { parseStack, serializeStack, StackFormatError } from '../src/stack/format';
@@ -111,6 +112,27 @@ describe('resolver under hostile input', () => {
             expect(serializeStack(parsed)).toBe(item);
           }
         }
+      }),
+      { numRuns: 60 },
+    );
+  });
+
+  it('scans any text without throwing, finding only words that are in it, and resolves what it finds', async () => {
+    const text = fc.oneof(
+      fc.array(fc.oneof(piece, fc.constantFrom(...(VERSIONS.filter(Boolean) as string[]), 'and', 'in front of', 'We', '. ', ', ')), { maxLength: 40 }).map((parts) => parts.join(' ')),
+      fc.string({ unit: 'binary', maxLength: 600 }),
+    );
+    await fc.assert(
+      fc.asyncProperty(text, async (input) => {
+        const scanned = scanText(input);
+        // Letters and digits only, as keepMentioned compares: the scan drops punctuation around words.
+        const compact = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+        for (const { candidate } of scanned) {
+          expect(compact(input)).toContain(compact(candidate.name));
+          expect(candidate.version === null || compact(input).includes(compact(candidate.version))).toBe(true);
+        }
+        const { chips } = await resolveCandidates(store(), scanned.map((s) => s.candidate));
+        for (const chip of chips) for (const { item } of chip.items) expect(parseStack(item)).toHaveLength(1);
       }),
       { numRuns: 60 },
     );

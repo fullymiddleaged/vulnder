@@ -72,8 +72,8 @@
             <title id="arch-title">Vulnder's architecture</title>
             <desc id="arch-desc">
               The Worker does two things. Every hour, CVE records, GitHub advisories, CISA KEV and EPSS are all ingested, similar CVEs are grouped with embeddings,
-              and the result is stored in D1. On request, stack wording is screened by Jev, component names are extracted by Gemma 4, resolved against the catalog
-              in D1, and judged by Jev for fit and, on enterprise stacks, for which team owns each component, giving a stack link. A lockfile skips those AI steps and goes straight to the stack link.
+              and the result is stored in D1. On request, code reads the component names in the stack wording (Gemma 4 lists them only if code finds none), they are resolved against the catalog
+              in D1, and Jev screens the wording and picks among close matches, giving a stack link. A lockfile skips those AI steps and goes straight to the stack link.
               The Worker matches the stack against D1, with version checks from OSV, ranks the results, lifting edge devices within their priority, and serves the results page
               (grouped by team where the stack has teams, with Export for AI), the Atom and JSON feeds and the badge.
             </desc>
@@ -93,14 +93,14 @@
             <text class="t" x="163" y="38">Lockfile</text>
 
             <path class="wire" d="M60 56V76" />
-            <rect class="box ai" x="0" y="76" width="120" height="36" />
-            <text class="t" x="60" y="89">Screen</text>
-            <text class="s" x="60" y="103">Jev</text>
+            <rect class="box" x="0" y="76" width="120" height="36" />
+            <text class="t" x="60" y="89">Read names</text>
+            <text class="s" x="60" y="103">code</text>
 
             <path class="wire" d="M60 112V132" />
             <rect class="box ai" x="0" y="132" width="120" height="36" />
             <text class="t" x="60" y="145">Extract names</text>
-            <text class="s" x="60" y="159">Gemma 4</text>
+            <text class="s" x="60" y="159">Gemma 4, if none</text>
 
             <path class="wire" d="M60 168V196" />
             <rect class="box" x="0" y="196" width="120" height="36" />
@@ -109,8 +109,8 @@
 
             <path class="wire" d="M60 232V252" />
             <rect class="box ai" x="0" y="252" width="120" height="36" />
-            <text class="t" x="60" y="265">Judge</text>
-            <text class="s" x="60" y="279">fit · teams · Jev</text>
+            <text class="t" x="60" y="265">Screen · pick</text>
+            <text class="s" x="60" y="279">Jev</text>
 
             <path class="wire" d="M60 288V312" />
             <!-- The lockfile skips every AI step; the gap is where the catalog wire crosses it. -->
@@ -205,12 +205,12 @@
         <div class="lane">
           <h3>What happens when you ask</h3>
           <ol class="pipeline">
-            <li class="ai">
-              <strong>Screen</strong> <span class="tag">AI</span>
-              <p>A phrase check, then Jev (TypeSafe's decision model), refuses text that reads like instructions to an AI.</p>
+            <li>
+              <strong>Read names</strong>
+              <p>Code finds the names and versions in what you wrote, splitting at punctuation and common words. A phrase check refuses text that reads like instructions to an AI.</p>
             </li>
             <li class="ai">
-              <strong>Extract names</strong> <span class="tag">AI</span>
+              <strong>Extract names, only if none were found</strong> <span class="tag">AI</span>
               <p>A model lists the components you named, and code drops any name that isn't in your text, whether invented or planted.</p>
             </li>
             <li>
@@ -218,8 +218,8 @@
               <p>Names become catalog products, and a broad name like "Cisco switches" becomes several close matches, marked <code>?</code>. Lockfiles and SBOMs are parsed in your browser and start here; CVE lists go straight to Match.</p>
             </li>
             <li class="ai">
-              <strong>Judge fit and teams</strong> <span class="tag">AI</span>
-              <p>Where your scale or hosting is clear, Jev rates each close match so that a home lab sees small-business gear first, and on enterprise stacks it names the team that owns each component. Code decides what to do with its answers.</p>
+              <strong>Screen and pick</strong> <span class="tag">AI</span>
+              <p>Jev (TypeSafe's decision model) refuses text aimed at an AI, reads your scale and hosting, and, where a name matches several products, picks the one you most likely mean. Code moves that one first and hides none. Enterprise stacks get teams from a fixed table.</p>
             </li>
             <li>
               <strong>Match</strong>
@@ -240,9 +240,9 @@
         </p>
         <table class="prose-table keyed">
           <tbody>
-            <tr><th scope="row">Used for</th><td>Screening your text, extracting component names, judging close-match fit and team ownership, grouping similar CVE titles.</td></tr>
+            <tr><th scope="row">Used for</th><td>Screening your text, picking among close matches, extracting component names when code finds none, grouping similar CVE titles.</td></tr>
             <tr><th scope="row">Never used for</th><td>Ranking CVEs, setting a priority, hiding a match, reading your lockfile.</td></tr>
-            <tr><th scope="row">Output</th><td>Treated as untrusted and checked against a schema and your own words. Fit only reorders close matches; it never removes one.</td></tr>
+            <tr><th scope="row">Output</th><td>Treated as untrusted and checked against a schema and your own words. A pick only reorders close matches; it never removes one.</td></tr>
             <tr><th scope="row">If a model fails</th><td>Parsing continues without it.</td></tr>
           </tbody>
         </table>
